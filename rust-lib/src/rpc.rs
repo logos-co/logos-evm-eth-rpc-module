@@ -549,7 +549,7 @@ pub mod methods {
 /// Every rule below was MEASURED against a live light client, not inferred. `eth_feeHistory`
 /// needs none: since nimbus 71f2a085 the proxy takes the spec's hex blockCount and refuses a
 /// number.
-pub fn verified_params(method: &str, params: &Value) -> Value {
+pub fn verified_params(method: &str, params: &Value) -> Vec<Value> {
     let mut p = params.as_array().cloned().unwrap_or_default();
     match method {
         // "pending" is REFUSED and unverifiable by construction: a light client proves against
@@ -572,7 +572,7 @@ pub fn verified_params(method: &str, params: &Value) -> Value {
         }
         _ => {}
     }
-    Value::Array(p)
+    p
 }
 
 /// The proxy takes a bool where a node takes a state override, so an override would be lost.
@@ -613,8 +613,9 @@ pub fn normalize_verified_result(v: Value) -> Value {
 pub trait VerifiedRouter: Send + Sync {
     /// Dispatch through the proxy within `budget`. Passed per call, not configured on the
     /// router: a router holding its own copy is a second place the user's setting can go stale.
-    /// `Err` is a refusal, never a licence to fall back.
-    fn call(&self, chain_id: u64, method: &str, params: &Value, budget: Duration)
+    /// `Err` is a refusal, never a licence to fall back. `params` is positional: the proxy's
+    /// `rpc` takes a list.
+    fn call(&self, chain_id: u64, method: &str, params: &[Value], budget: Duration)
         -> std::result::Result<Value, RouterError>;
 }
 
@@ -1484,10 +1485,10 @@ mod verified_tests {
         fn budget(&self) -> Option<Duration> { *self.budget.lock().unwrap() }
     }
     impl VerifiedRouter for SpyRouter {
-        fn call(&self, _c: u64, m: &str, p: &Value, budget: Duration)
+        fn call(&self, _c: u64, m: &str, p: &[Value], budget: Duration)
             -> std::result::Result<Value, RouterError>
         {
-            self.seen.lock().unwrap().push((m.to_string(), p.clone()));
+            self.seen.lock().unwrap().push((m.to_string(), Value::from(p.to_vec())));
             *self.budget.lock().unwrap() = Some(budget);
             self.answer.clone()
         }

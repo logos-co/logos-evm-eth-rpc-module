@@ -20,8 +20,6 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
-use logos_rust_sdk::LogosModuleSDK;
-
 use serde_json::{json, Value};
 
 use crate::rpc::{
@@ -29,7 +27,10 @@ use crate::rpc::{
     ChainConfigWire, EthRpc, NetworkScope, RouterError, VerifiedClass, VerifiedProxyMode,
     VerifiedRouter, RpcError,
 };
-use crate::verdict::{classify_readiness, GateCache, GateProbe, Readiness, Verdict, PROXY_MODULE};
+use crate::verdict::{
+    classify_readiness, status_snapshot, GateCache, GateProbe, Readiness, StatusProbe, Verdict,
+    PROXY_MODULE,
+};
 
 pub trait EthRpcModule: Send + Sync + 'static {
     /// Store config for a chain. `config_json`: `{ endpoint, proxy?, proxyRequired?, timeoutSecs? }`.
@@ -206,12 +207,17 @@ impl GateProbe for VerifiedProxyRouter {
     }
 
     /// `status` is declared `-> {tstr: any}`, NOT `-> result`, so it answers the object itself
-    /// rather than a {success,value,error} envelope. Reading `value.state` here would silently
-    /// see nothing and call every healthy proxy unusable.
+    /// (typed, as a map) rather than a {success,value,error} envelope. Reading `value.state` here
+    /// would silently see nothing and call every healthy proxy unusable.
     fn proxy_status(&self) -> std::result::Result<Value, String> {
-        verified_proxy_module::VerifiedProxyModuleClient::new()
+        status_snapshot(match verified_proxy_module::VerifiedProxyModuleClient::new()
             .status_with_timeout(PROBE_BUDGET)
-            .map_err(|e| format!("{e:?}"))
+        {
+            Ok(status) => StatusProbe::Answered(status),
+            // The client's decode refusing an answer that is not the declared object.
+            Err(logos_rust_sdk::LogosError::JsonError(_)) => StatusProbe::NotAnObject,
+            Err(e) => StatusProbe::NoAnswer(format!("{e:?}")),
+        })
     }
 
     /// Only ever after a failed probe, where it can sharpen the reason but never veto.
@@ -225,7 +231,7 @@ impl GateProbe for VerifiedProxyRouter {
 }
 
 impl VerifiedRouter for VerifiedProxyRouter {
-    fn call(&self, chain_id: u64, method: &str, params: &Value, budget: Duration)
+    fn call(&self, chain_id: u64, method: &str, params: &[Value], budget: Duration)
         -> std::result::Result<Value, RouterError>
     {
         // The same cached verdict the UI polls gates the call: one probe serves both. It runs
