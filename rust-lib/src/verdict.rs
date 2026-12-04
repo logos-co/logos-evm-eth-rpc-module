@@ -11,7 +11,7 @@
 //! takes `now` as a parameter. All of it lives outside `glue.rs` so it is testable with
 //! `cargo test --no-default-features`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,28 @@ impl Verdict {
             "action": self.action,
             "detail": self.detail,
         })
+    }
+}
+
+/// What the `status()` probe got back from the typed client.
+#[derive(Clone, Debug)]
+pub enum StatusProbe {
+    /// The `{tstr: any}` object it is declared to answer, as the map the client decodes it to.
+    Answered(BTreeMap<String, Value>),
+    /// An answer the client refused to decode: the proxy is there and said nothing classifiable.
+    NotAnObject,
+    /// No answer.
+    NoAnswer(String),
+}
+
+/// The snapshot [`classify_status`] reads, or the failed probe for `modules_state` to refine.
+/// An answer that is not an object is classified like one with no state, as it was before the
+/// client was typed: the proxy answered, so it is never refined into a missing module.
+pub fn status_snapshot(probe: StatusProbe) -> std::result::Result<Value, String> {
+    match probe {
+        StatusProbe::Answered(status) => Ok(Value::Object(status.into_iter().collect())),
+        StatusProbe::NotAnObject => Ok(Value::Null),
+        StatusProbe::NoAnswer(why) => Err(why),
     }
 }
 
@@ -392,6 +414,64 @@ mod tests {
         let v = classify_status(11155111, &running(11155111));
         assert_eq!((v.state, v.usable, v.action), ("ready", true, "none"));
         assert_eq!(v.detail, "", "detail is empty, never absent");
+    }
+
+    /// The generated client's decode of `status()`'s `{tstr: any}`: the wire JSON, then each
+    /// member of the object into the map, as its `as_object()?.iter()` does.
+    fn typed(wire: &str) -> BTreeMap<String, Value> {
+        let v: Value = serde_json::from_str(wire).unwrap();
+        v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    #[test]
+    fn the_typed_status_map_reaches_the_classifier_whole() {
+        // Each sample turns the verdict on another field the classifier reads, so a field the
+        // map loses or retypes changes one of them.
+        let base = r#""startedAt":1700000000,"uptimeSeconds":120,"lastError":"","keepAlive":"on""#;
+        let head = r#""head":{"blockNumber":"0x5f5e100","updatedAt":1700000115}"#;
+        let cases = [
+            (format!(r#"{{"state":"running","chainId":11155111,{base},{head}}}"#),
+             ("ready", "none", String::new())),
+            (format!(r#"{{"state":"running","chainId":1,{base},{head}}}"#),
+             ("wrong_chain", "open_verified_proxy", String::new())),
+            (format!(r#"{{"state":"running","chainId":11155111,{},{head}}}"#, base.replace(r#""on""#, r#""off""#)),
+             ("unhealthy", "open_verified_proxy", "keepAlive is 'off'".into())),
+            (format!(r#"{{"state":"running","chainId":11155111,{base},"head":{{"blockNumber":"0x5f5e100","updatedAt":1699999920}}}}"#),
+             ("unhealthy", "restart_or_reload", "verified head is 200s stale".into())),
+            (format!(r#"{{"state":"running","chainId":11155111,{},"head":{{"blockNumber":"","updatedAt":0}}}}"#,
+                     base.replace("120", "12")),
+             ("syncing", "wait", "no verified head yet, up 12s".into())),
+            (format!(r#"{{"state":"running","chainId":11155111,{},"head":{{"blockNumber":"","updatedAt":0}}}}"#,
+                     base.replace("120", "300")),
+             ("unhealthy", "restart_or_reload", "no verified head after 300s".into())),
+            (r#"{"state":"error","lastError":"beacon unreachable"}"#.to_string(),
+             ("unhealthy", "restart_or_reload", "beacon unreachable".into())),
+            (r#"{"state":"stopped"}"#.to_string(),
+             ("stopped", "open_verified_proxy", "state is 'stopped'".into())),
+        ];
+        for (wire, (state, action, detail)) in cases {
+            let snapshot = status_snapshot(StatusProbe::Answered(typed(&wire))).unwrap();
+            let v = classify_status(11155111, &snapshot);
+            assert_eq!(v, classify_status(11155111, &serde_json::from_str(&wire).unwrap()), "{wire}");
+            assert_eq!((v.state, v.action, v.detail), (state, action, detail), "{wire}");
+        }
+    }
+
+    #[test]
+    fn a_status_answer_that_is_not_an_object_is_a_proxy_saying_nothing_not_a_missing_one() {
+        // The client refuses to decode it, but the proxy answered: the verdict an answer with
+        // no state gets, and modules_state is not asked to call the module missing.
+        let mut spy = Spy::new(Some(listing(None, true)));
+        spy.record = Some(json!({ "state": "unloaded" }));
+        spy.status = status_snapshot(StatusProbe::NotAnObject);
+        let v = evaluate(1, &spy);
+        assert_eq!((v.state, v.action, v.detail.as_str()),
+                   ("unhealthy", "restart_or_reload", "status carried no state"));
+        assert_eq!(spy.records.get(), 0, "an answer is never refined into a missing module");
+        // No answer at all is still the modules_state question it was.
+        spy.status = status_snapshot(StatusProbe::NoAnswer("timed out".into()));
+        assert_eq!(evaluate(1, &spy).state, "missing");
+        assert_eq!(spy.records.get(), 1);
     }
 
     #[test]

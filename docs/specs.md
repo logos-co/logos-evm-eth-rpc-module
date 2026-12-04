@@ -608,10 +608,11 @@ probing** `modules_state` or `verified_proxy_module`.
 3. **Readiness:** `modules_state.list_modules_with_timeout(750ms)`, cached for `READY_TTL`
    (`2 s`) **host-wide** (shared across all chains). A positive `NotLoaded` returns `missing`
    immediately and skips the `1500 ms` probe.
-4. **Probe:** `verified_proxy_module.status_with_timeout(1500ms)` → `classify_status`
-   (verifies `"state": "running"`, matching `chainId`, `keepAlive != "off"`, verified head
-   present within `HEAD_GRACE_SECS = 30 s`, and head age `<= HEAD_STALE_SECS = 60 s` on the
-   proxy's own clock).
+4. **Probe:** `verified_proxy_module.status_with_timeout(1500ms)` (a typed map; an answer
+   that is not an object reads as one with no state, never as a missing module) →
+   `status_snapshot` → `classify_status` (verifies `"state": "running"`, matching `chainId`,
+   `keepAlive != "off"`, verified head present within `HEAD_GRACE_SECS = 30 s`, and head age
+   `<= HEAD_STALE_SECS = 60 s` on the proxy's own clock).
 5. **Refine:** only if step 4 failed,
    `modules_state.module_record_with_timeout("verified_proxy_module", 750ms)` →
    `classify_modules_state`. Sharpens failure reasons (e.g. crash `reason`), never vetoes a
@@ -874,7 +875,7 @@ builder.build()
 
 ## 8. Build, run & test
 
-### 8.1 Core unit tests (no Logos runtime — 105 tests)
+### 8.1 Core unit tests (no Logos runtime — 107 tests)
 
 `rpc.rs`, `verdict.rs`, and `proxy.rs` compile and run without the Logos runtime via
 `--no-default-features` (once `logos-rust-sdk-src` points at the SDK source so Cargo can
@@ -889,7 +890,7 @@ cd rust-lib
 cargo test --no-default-features
 ```
 
-Test suites (**105 unit tests** total):
+Test suites (**107 unit tests** total):
 
 | Suite | Count | What it covers |
 |-------|------:|----------------|
@@ -898,7 +899,7 @@ Test suites (**105 unit tests** total):
 | `rpc::defaults_tests` | 16 | Built-in table (`1`, `11155111`, `560048`), idempotence across calls and restarts, `offeredDefaults` keeping removed defaults removed, per-field seeding without clobbering user endpoints/proxies/verified modes, `source` one-way promotion (`default` → `external`), `from_caller_json` anti-spoofing, and `config_status` reporting. |
 | `rpc::registry_tests` | 7 | Legacy record defaults, `NetworkScope` (`mainnets`, `testnets`, `both`) & `in_scope`, preservation of registry metadata across legacy writers, `patch_chain_metadata` omitted vs `null`, restart persistence of `scope`/`enabled`, and `list_chain_configs` band sorting. |
 | `rpc::change_tests` | 13 | Diff-based event decisions (`diff_chain`): silent on identical rewrites, sibling startup writes, no-op mode sets, refused switches, and repeat `init_defaults`; loud gate-close on removing a `required` chain; durable disk write before diff completion. |
-| `verdict::tests` | 25 | `classify_status` (fresh `ready`, `wrong_chain`, `HEAD_GRACE_SECS` vs `HEAD_STALE_SECS` on proxy clock, `keepAlive: "off"`, lifecycle states, closed `state`/`action` sets), `classify_readiness` (`NotLoaded` zero-probe short-circuit vs unfed/partial fallthrough), `classify_modules_state` crash refinement, `hop_budget`, and `GateCache` (`HEALTH_TTL`, `READY_TTL`, non-cached short-circuit `missing`, `invalidate` clearing both caches). |
+| `verdict::tests` | 27 | `classify_status` (fresh `ready`, the typed `status()` map whole and an answer that is not an object (`status_snapshot`), `wrong_chain`, `HEAD_GRACE_SECS` vs `HEAD_STALE_SECS` on proxy clock, `keepAlive: "off"`, lifecycle states, closed `state`/`action` sets), `classify_readiness` (`NotLoaded` zero-probe short-circuit vs unfed/partial fallthrough), `classify_modules_state` crash refinement, `hop_budget`, and `GateCache` (`HEALTH_TTL`, `READY_TTL`, non-cached short-circuit `missing`, `invalidate` clearing both caches). |
 | `proxy::tests` | 3 | `ProxyRequiredButUnset`, clear-net allowed when not required, and unsupported scheme rejection (`ftp://`). |
 
 ### 8.2 Build, cross-compile & package via Nix
