@@ -93,7 +93,7 @@ installed. Its two **optional** dependencies — `modules_state` and `verified_p
 | Field | Value | Meaning |
 |-------|-------|---------|
 | `name` | `eth_rpc_module` | Module id used by `logosctl`/`logoscore`/`lgpm`/callers. |
-| `version` | `0.2.0` | Module version. |
+| `version` | `0.2.1` | Module version. |
 | `description` | *Proxyable, fail-closed Ethereum JSON-RPC client. Per-chain config (endpoint + proxy); RPC calls keyed by chainId. socks5h/Tor-ready.* | |
 | `author` | `Logos Core Team` | |
 | `type` | `core` | Core (headless) module, not a UI plugin. |
@@ -1025,7 +1025,7 @@ struct EthRpcModuleImpl {
 
 | Path | Purpose |
 |------|---------|
-| `metadata.json` | Module identity (`version: "0.2.0"`), `concurrency: "multi"`, `optional_dependencies`, `codegen.rust` trait pointer. |
+| `metadata.json` | Module identity (`version: "0.2.1"`), `concurrency: "multi"`, `optional_dependencies`, `codegen.rust` trait pointer. |
 | `flake.nix` | Nix build via `logos-module-builder.lib.mkLogosModule` (Darwin, Linux, and `x86_64-windows` cross target + optional LIDL inputs). |
 | `CMakeLists.txt` | Thin C++ plugin wrapper (`logos_module(NAME eth_rpc_module)`). |
 | `README.md` | Overview, contract summary, events, default chains, and verified-refusal notes. |
