@@ -1,6 +1,6 @@
 {
   "name": "eth_rpc_module",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Proxyable, fail-closed Ethereum JSON-RPC client. Per-chain config (endpoint + proxy); RPC calls keyed by chainId. socks5h/Tor-ready.",
   "author": "Logos Core Team",
   "type": "core",
